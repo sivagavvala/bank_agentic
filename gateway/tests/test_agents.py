@@ -37,7 +37,7 @@ def test_create_llm_groq_without_config_raises():
 def test_create_llm_groq_with_config_builds(monkeypatch):
     monkeypatch.setattr("app.agents.llm_factory.settings.groq_api_key", "test-key")
     llm = create_llm(LLMProvider.GROQ)
-    assert "llama-3.3-70b-versatile" in llm.model
+    assert "openai/gpt-oss-20b" in llm.model
 
 
 # --- BaseMCPTool: RBAC, circuit breaker, audit logging ----------------------

@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     aws_secret_access_key: str | None = None
     aws_default_region: str | None = None
     groq_api_key: str | None = None
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-20b"
 
     # Session store
     redis_url: str = "redis://redis:6379/0"
