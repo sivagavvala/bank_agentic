@@ -13,6 +13,7 @@ this codebase doesn't fight that constraint.
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import AsyncIterator
 
@@ -34,6 +35,8 @@ from app.services.session_store import ChatMessage
 from app.services.tool_call_tracker import ToolCallTracker
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 FRIENDLY_UNEXPECTED_ERROR = (
     "I'm sorry, I'm having trouble processing that right now. Please try "
@@ -188,6 +191,13 @@ async def chat(request: Request, body: ChatRequest) -> StreamingResponse:
         result = await asyncio.to_thread(crew.kickoff)
         raw_response = _strip_hidden_reasoning_channels(result.raw)
     except Exception as exc:
+        # Full traceback to the app log stream (stdout/stderr) — the
+        # audit_logger entry below only carries str(exc)[:500] and, in
+        # deployments with no persistent disk (e.g. Render's free tier
+        # writing to /tmp), may not even survive a restart. Without this,
+        # a coordinator failure looks identical to a healthy 200 response
+        # at the HTTP/log-line level, with zero trace of what broke.
+        logger.exception("Coordinator crew failed for session %s", session.session_id)
         await audit_logger.log(
             AuditEvent(
                 correlation_id=correlation_id,
