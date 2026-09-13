@@ -40,7 +40,28 @@ _HTTP_TIMEOUT = httpx.Timeout(5.0)
 class EmptyArgsSchema(BaseModel):
     """Shared args_schema for tools that take no LLM-supplied arguments —
     they act on the authenticated customer_id from auth_context, never on
-    an id the model could supply, so there's nothing for the LLM to pass."""
+    an id the model could supply, so there's nothing for the LLM to pass.
+
+    The `_unused` field is a workaround, not a real argument: CrewAI's
+    strict-mode tool schema for a genuinely field-less model comes out as
+    `{"type": "object", "properties": {}, "required": []}` (confirmed by
+    direct inspection), which is valid JSON Schema, but Groq's real API
+    rejects it: "invalid JSON schema for tool ...: 'required' present but
+    'properties' is missing" — Groq's schema validator apparently treats a
+    present-but-empty `properties` as equivalent to absent for a
+    zero-argument strict function, even though the two aren't the same
+    thing. A single nullable field with a default keeps `properties`
+    genuinely non-empty (CrewAI's strict-schema pass still puts it in
+    `required`, same convention as e.g. RequestChequeBookTool's
+    `num_leaves` — see `ensure_all_properties_required` in CrewAI's
+    schema utilities) without changing any tool's real behavior: every
+    `_call_mcp(self, **kwargs)` implementation using this schema ignores
+    unknown kwargs already."""
+
+    unused: str | None = Field(
+        default=None,
+        description="Not used by this tool — always omit or pass null.",
+    )
 
 
 class BaseMCPTool(BaseTool):
