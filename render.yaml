@@ -24,16 +24,21 @@ services:
           type: redis
           name: bank-agentic-redis
           property: connectionString
-      # Render's private network resolves other services in the same
-      # account/region by service name — same host:port shape as the
-      # docker-compose service names these mirror, just not Docker's
-      # user-defined bridge network.
+      # Using each MCP service's public HTTPS URL rather than an assumed
+      # Render private-network hostname:port — verified directly (curl)
+      # that "http://bank-agentic-mcp-accounts:8001" is NOT reachable from
+      # the gateway (health check reported all 3 MCP services
+      # "unreachable"), while these public *.onrender.com URLs are
+      # confirmed live and responding. Slightly less efficient (routes
+      # over the public internet instead of Render's internal network)
+      # but correct — fine for a demo's traffic level. Update these if you
+      # rename the services (each one's URL is on its own Render page).
       - key: MCP_ACCOUNTS_URL
-        value: http://bank-agentic-mcp-accounts:8001
+        value: https://bank-agentic-mcp-accounts.onrender.com
       - key: MCP_TRANSACTIONS_URL
-        value: http://bank-agentic-mcp-transactions:8002
+        value: https://bank-agentic-mcp-transactions.onrender.com
       - key: MCP_SERVICES_URL
-        value: http://bank-agentic-mcp-services:8003
+        value: https://bank-agentic-mcp-services.onrender.com
       - key: JWT_SECRET
         generateValue: true
       - key: AUDIT_LOG_PATH
