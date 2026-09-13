@@ -1,0 +1,98 @@
+services:
+  gateway:
+    build: ./gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.1:8b}
+      - AZURE_DEPLOYMENT_NAME=${AZURE_DEPLOYMENT_NAME:-}
+      - AZURE_API_KEY=${AZURE_API_KEY:-}
+      - AZURE_API_BASE=${AZURE_API_BASE:-}
+      - AZURE_API_VERSION=${AZURE_API_VERSION:-}
+      - BEDROCK_MODEL_ID=${BEDROCK_MODEL_ID:-}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-}
+      - REDIS_URL=redis://redis:6379/0
+      - MCP_ACCOUNTS_URL=http://mcp-accounts:8001
+      - MCP_TRANSACTIONS_URL=http://mcp-transactions:8002
+      - MCP_SERVICES_URL=http://mcp-services:8003
+      - JWT_SECRET=${JWT_SECRET:-dev-secret-change-me-in-production}
+      - AUDIT_LOG_PATH=/data/audit.jsonl
+    volumes:
+      - audit_data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+      mcp-accounts:
+        condition: service_started
+      mcp-transactions:
+        condition: service_started
+      mcp-services:
+        condition: service_started
+      ollama-init:
+        condition: service_completed_successfully
+
+  mcp-accounts:
+    build: ./mcp-accounts
+    ports:
+      - "8001:8001"
+
+  mcp-transactions:
+    build: ./mcp-transactions
+    ports:
+      - "8002:8002"
+
+  mcp-services:
+    build: ./mcp-services
+    ports:
+      - "8003:8003"
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    # CPU-only by default for this POC — no deploy.resources GPU block.
+    # If you have an NVIDIA GPU, add:
+    #   deploy:
+    #     resources:
+    #       reservations:
+    #         devices:
+    #           - driver: nvidia
+    #             count: all
+    #             capabilities: [gpu]
+
+  # One-shot init container: waits for the ollama server, then pulls the
+  # configured model. gateway waits on this completing successfully so the
+  # model is ready before the first chat request.
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    environment:
+      - OLLAMA_HOST=ollama:11434
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.1:8b}
+    entrypoint: ["/bin/sh", "/scripts/seed_ollama.sh"]
+    volumes:
+      - ./scripts/seed_ollama.sh:/scripts/seed_ollama.sh:ro
+
+volumes:
+  ollama_data:
+  redis_data:
+  audit_data:
