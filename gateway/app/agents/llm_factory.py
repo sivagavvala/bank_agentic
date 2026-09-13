@@ -60,9 +60,14 @@ def create_llm(provider: LLMProvider | None = None) -> LLM:
     resolved = provider or settings.llm_provider
 
     if resolved == LLMProvider.OLLAMA:
+        # api_key is None for a local/self-hosted Ollama daemon (no auth) and
+        # set for Ollama Cloud's direct API (OLLAMA_BASE_URL=https://ollama.com,
+        # authenticated via Bearer token) — same "ollama/<model>" provider
+        # either way, so this one branch covers both.
         llm = LLM(
             model=f"ollama/{settings.ollama_model}",
             base_url=settings.ollama_base_url,
+            api_key=settings.ollama_api_key,
         )
         return _patch_cache_breakpoint_stripping(llm)
 

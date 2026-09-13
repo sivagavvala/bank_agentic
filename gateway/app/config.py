@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     llm_provider: LLMProvider = LLMProvider.OLLAMA
     ollama_base_url: str = "http://ollama:11434"
     ollama_model: str = "llama3.1:8b"
+    # Unset for a local/self-hosted daemon (no auth). Set together with
+    # OLLAMA_BASE_URL=https://ollama.com to use Ollama Cloud's direct API
+    # instead — no local daemon or tunnel needed, reachable from anywhere.
+    ollama_api_key: str | None = None
     azure_deployment_name: str | None = None
     azure_api_key: str | None = None
     azure_api_base: str | None = None

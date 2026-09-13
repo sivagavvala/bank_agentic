@@ -1,8 +1,11 @@
 # Render Blueprint — deploys the backend (gateway + 3 MCP services + Redis)
-# as one unit. Mirrors docker-compose.yml's service shape; Ollama isn't
-# included since Render's web services are stateless containers with no
-# GPU/large-RAM tier suited to hosting an LLM daemon — LLM_PROVIDER=groq
-# (a hosted API) replaces it here. See DEPLOY.md.
+# as one unit. Mirrors docker-compose.yml's service shape; a local Ollama
+# daemon isn't included since Render's web services are stateless containers
+# with no GPU/large-RAM tier suited to hosting one — LLM_PROVIDER=ollama
+# pointed at Ollama Cloud's direct API (OLLAMA_BASE_URL=https://ollama.com)
+# replaces it here: same "ollama" provider code path as local dev, just a
+# different base_url + an API key, so nothing in the app itself changes.
+# See DEPLOY.md.
 #
 # Deploy: render.com -> New -> Blueprint -> point at this repo.
 services:
@@ -14,11 +17,13 @@ services:
     plan: free
     envVars:
       - key: LLM_PROVIDER
-        value: groq
-      - key: GROQ_API_KEY
-        sync: false # set manually in the Render dashboard — never committed
-      - key: GROQ_MODEL
-        value: llama-3.3-70b-versatile
+        value: ollama
+      - key: OLLAMA_BASE_URL
+        value: https://ollama.com
+      - key: OLLAMA_MODEL
+        value: gpt-oss:20b
+      - key: OLLAMA_API_KEY
+        sync: false # set manually in the Render dashboard — never committed; get one at https://ollama.com/settings/keys
       - key: REDIS_URL
         fromService:
           type: redis
