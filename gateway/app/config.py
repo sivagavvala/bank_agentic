@@ -7,6 +7,7 @@ class LLMProvider(str, Enum):
     OLLAMA = "ollama"
     AZURE_OPENAI = "azure_openai"
     BEDROCK = "bedrock"
+    GROQ = "groq"
 
 
 class Settings(BaseSettings):
@@ -33,6 +34,8 @@ class Settings(BaseSettings):
     aws_access_key_id: str | None = None
     aws_secret_access_key: str | None = None
     aws_default_region: str | None = None
+    groq_api_key: str | None = None
+    groq_model: str = "llama-3.3-70b-versatile"
 
     # Session store
     redis_url: str = "redis://redis:6379/0"
@@ -52,6 +55,12 @@ class Settings(BaseSettings):
     # Rate limiting (token bucket, per client IP)
     rate_limit_capacity: int = 20
     rate_limit_refill_per_sec: float = 0.5
+
+    # CORS: comma-separated list of allowed origins. Needed once the static
+    # frontend is deployed separately from the gateway (e.g. Vercel calling
+    # a Render-hosted gateway) — same-origin local/Docker use doesn't need
+    # this, hence the permissive default.
+    allowed_origins: str = "*"
 
 
 settings = Settings()

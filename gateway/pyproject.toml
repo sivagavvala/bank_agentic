@@ -10,7 +10,7 @@ dependencies = [
     "pydantic-settings==2.15.0",
     "httpx==0.28.1",
     "redis==8.1.0",
-    "crewai==1.15.21",
+    "crewai[litellm]==1.15.21",  # litellm fallback needed for non-native providers (e.g. groq)
     "tenacity==9.1.4",
     "pyjwt==2.13.0",
     "presidio-analyzer==2.2.364",

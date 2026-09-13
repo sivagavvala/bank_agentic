@@ -48,4 +48,12 @@ def create_llm(provider: LLMProvider | None = None) -> LLM:
             aws_region_name=settings.aws_default_region,
         )
 
+    if resolved == LLMProvider.GROQ:
+        if not settings.groq_api_key:
+            raise ValueError("GROQ_API_KEY must be set to use the groq provider")
+        return LLM(
+            model=f"groq/{settings.groq_model}",
+            api_key=settings.groq_api_key,
+        )
+
     raise ValueError(f"Unknown LLM provider: {resolved}")

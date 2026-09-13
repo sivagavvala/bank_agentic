@@ -15,6 +15,7 @@ _PRICING: dict[LLMProvider, tuple[float, float]] = {
     LLMProvider.OLLAMA: (0.0, 0.0),  # local — no per-token cost
     LLMProvider.AZURE_OPENAI: (0.005, 0.015),  # GPT-4o
     LLMProvider.BEDROCK: (0.003, 0.015),  # Claude on Bedrock
+    LLMProvider.GROQ: (0.0, 0.0),  # free tier — no per-token cost
 }
 
 

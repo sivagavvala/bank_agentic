@@ -29,6 +29,17 @@ def test_create_llm_bedrock_without_config_raises():
         create_llm(LLMProvider.BEDROCK)
 
 
+def test_create_llm_groq_without_config_raises():
+    with pytest.raises(ValueError):
+        create_llm(LLMProvider.GROQ)
+
+
+def test_create_llm_groq_with_config_builds(monkeypatch):
+    monkeypatch.setattr("app.agents.llm_factory.settings.groq_api_key", "test-key")
+    llm = create_llm(LLMProvider.GROQ)
+    assert "llama-3.3-70b-versatile" in llm.model
+
+
 # --- BaseMCPTool: RBAC, circuit breaker, audit logging ----------------------
 # HTTP calls are monkeypatched out — these tests exercise the real
 # production tool classes' wiring without needing live MCP services.

@@ -1,0 +1,68 @@
+# Render Blueprint — deploys the backend (gateway + 3 MCP services + Redis)
+# as one unit. Mirrors docker-compose.yml's service shape; Ollama isn't
+# included since Render's web services are stateless containers with no
+# GPU/large-RAM tier suited to hosting an LLM daemon — LLM_PROVIDER=groq
+# (a hosted API) replaces it here. See DEPLOY.md.
+#
+# Deploy: render.com -> New -> Blueprint -> point at this repo.
+services:
+  - type: web
+    name: bank-agentic-gateway
+    runtime: docker
+    dockerfilePath: ./gateway/Dockerfile
+    dockerContext: ./gateway
+    plan: free
+    envVars:
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false # set manually in the Render dashboard — never committed
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: bank-agentic-redis
+          property: connectionString
+      # Render's private network resolves other services in the same
+      # account/region by service name — same host:port shape as the
+      # docker-compose service names these mirror, just not Docker's
+      # user-defined bridge network.
+      - key: MCP_ACCOUNTS_URL
+        value: http://bank-agentic-mcp-accounts:8001
+      - key: MCP_TRANSACTIONS_URL
+        value: http://bank-agentic-mcp-transactions:8002
+      - key: MCP_SERVICES_URL
+        value: http://bank-agentic-mcp-services:8003
+      - key: JWT_SECRET
+        generateValue: true
+      - key: AUDIT_LOG_PATH
+        value: /tmp/audit.jsonl # Render's free tier has no persistent disk
+      - key: ALLOWED_ORIGINS
+        sync: false # set to your Vercel frontend's URL in the dashboard
+
+  - type: web
+    name: bank-agentic-mcp-accounts
+    runtime: docker
+    dockerfilePath: ./mcp-accounts/Dockerfile
+    dockerContext: ./mcp-accounts
+    plan: free
+
+  - type: web
+    name: bank-agentic-mcp-transactions
+    runtime: docker
+    dockerfilePath: ./mcp-transactions/Dockerfile
+    dockerContext: ./mcp-transactions
+    plan: free
+
+  - type: web
+    name: bank-agentic-mcp-services
+    runtime: docker
+    dockerfilePath: ./mcp-services/Dockerfile
+    dockerContext: ./mcp-services
+    plan: free
+
+  - type: redis
+    name: bank-agentic-redis
+    plan: free
+    ipAllowList: [] # private network only — not reachable from outside Render

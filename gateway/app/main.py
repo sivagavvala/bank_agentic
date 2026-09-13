@@ -2,6 +2,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
@@ -32,12 +33,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
 # Middleware added last runs first (outermost) in Starlette's stack, so this
-# order gives: correlation ID assigned -> rate limit checked -> auth
-# validated -> route handler. Every response (including 401s and 429s)
-# still carries the correlation ID since that middleware wraps everything.
+# order gives: CORS handled -> correlation ID assigned -> rate limit checked
+# -> auth validated -> route handler. CORS must be outermost: a cross-origin
+# browser preflight (OPTIONS) request carries no auth header, so if it hit
+# AuthMiddleware first it would get rejected with 401 before CORSMiddleware
+# ever got a chance to answer it. Every response (including 401s and 429s)
+# still carries the correlation ID since that middleware wraps everything
+# inside CORS.
 app.add_middleware(AuthMiddleware)
 app.add_middleware(RateLimiterMiddleware)
 app.add_middleware(CorrelationIdMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in settings.allowed_origins.split(",")],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 app.include_router(health_router)
 app.include_router(auth_router)
