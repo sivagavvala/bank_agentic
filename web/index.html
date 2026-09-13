@@ -141,6 +141,64 @@
   .typing span:nth-child(3) { animation-delay: 0.4s; }
   @keyframes blink { 0%, 80%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
 
+  /* Agent activity timeline: the guardrail/tool-call steps behind a turn,
+     replayed as they're reported over SSE (see chat.py's "step" events).
+     Expanded while a turn is in progress, collapses to a summary once the
+     answer finishes streaming — visible without cluttering the chat. */
+  .activity {
+    align-self: flex-start;
+    max-width: 78%;
+    background: #eef1f5;
+    border: 1px solid var(--gray-border);
+    border-radius: 10px;
+    font-size: 12px;
+    overflow: hidden;
+  }
+  .activity-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+    color: var(--muted);
+    user-select: none;
+  }
+  .activity-header .chevron {
+    transition: transform 0.15s ease;
+    font-size: 9px;
+    display: inline-block;
+  }
+  .activity.collapsed .activity-header .chevron { transform: rotate(-90deg); }
+  .activity-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 0 10px 8px;
+  }
+  .activity.collapsed .activity-steps { display: none; }
+  .activity-step {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    animation: stepIn 0.25s ease forwards;
+  }
+  @keyframes stepIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
+  .activity-step .icon { flex-shrink: 0; }
+  .activity-step .label { font-weight: 600; color: var(--text); }
+  .activity-step .detail {
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .activity-step.status-pass .icon,
+  .activity-step.status-success .icon { color: #1a7f37; }
+  .activity-step.status-blocked .icon,
+  .activity-step.status-error .icon { color: #cf222e; }
+  .activity-step.status-denied .icon,
+  .activity-step.status-modified .icon { color: #9a6700; }
+  .activity-step.status-triggered .icon { color: #0969da; }
+
   form#composer {
     display: flex;
     gap: 8px;
@@ -246,6 +304,72 @@ function addBubble(role, text, variant) {
   messagesEl.appendChild(row);
   messagesEl.scrollTop = messagesEl.scrollHeight;
   return { row, bubble, textNode };
+}
+
+function stepIcon(kind, status) {
+  if (kind === "guardrail") {
+    if (status === "blocked") return "🛡️";
+    if (status === "modified") return "🛡️";
+    return "🛡️";
+  }
+  if (kind === "tool") {
+    if (status === "denied") return "🔒";
+    if (status === "blocked") return "⛔";
+    if (status === "error") return "🔧";
+    return "🔧";
+  }
+  if (kind === "handoff") return "👤";
+  return "•";
+}
+
+function statusWord(status) {
+  return { pass: "passed", success: "succeeded", blocked: "blocked", denied: "denied", error: "failed", modified: "modified", triggered: "triggered" }[status] || status;
+}
+
+function addActivity() {
+  const row = document.createElement("div");
+  row.className = "bubble-row assistant";
+  const activity = document.createElement("div");
+  activity.className = "activity";
+  const header = document.createElement("div");
+  header.className = "activity-header";
+  header.innerHTML = '<span class="chevron">▾</span><span class="activity-label">Agent activity</span>';
+  const steps = document.createElement("div");
+  steps.className = "activity-steps";
+  header.addEventListener("click", () => activity.classList.toggle("collapsed"));
+  activity.appendChild(header);
+  activity.appendChild(steps);
+  row.appendChild(activity);
+  messagesEl.appendChild(row);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+  return { activity, header, steps, count: 0 };
+}
+
+function addActivityStep(current, step) {
+  const el = document.createElement("div");
+  el.className = "activity-step status-" + step.status;
+  const icon = document.createElement("span");
+  icon.className = "icon";
+  icon.textContent = stepIcon(step.kind, step.status);
+  const label = document.createElement("span");
+  label.className = "label";
+  label.textContent = step.label;
+  const detail = document.createElement("span");
+  detail.className = "detail";
+  detail.textContent = "— " + statusWord(step.status) + (step.detail ? " (" + step.detail + ")" : "");
+  el.appendChild(icon);
+  el.appendChild(label);
+  el.appendChild(detail);
+  current.steps.appendChild(el);
+  current.count += 1;
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function finishActivity(current) {
+  if (!current) return;
+  current.activity.classList.add("collapsed");
+  const word = current.count === 1 ? "step" : "steps";
+  current.header.querySelector(".activity-label").textContent = `Agent activity (${current.count} ${word})`;
 }
 
 function addTypingIndicator() {
@@ -354,6 +478,7 @@ async function sendMessage(text) {
   const decoder = new TextDecoder();
   let buffer = "";
   let currentBubble = null;
+  let currentActivity = null;
   let accumulatedText = "";
   let firstChunk = true;
 
@@ -375,7 +500,15 @@ async function sendMessage(text) {
         continue;
       }
 
+      if (payload.type === "step") {
+        removeTypingIndicator();
+        if (!currentActivity) currentActivity = addActivity();
+        addActivityStep(currentActivity, payload);
+        continue;
+      }
+
       if (payload.type === "done") {
+        finishActivity(currentActivity);
         state.sessionId = payload.session_id;
         saveLocal();
         continue;

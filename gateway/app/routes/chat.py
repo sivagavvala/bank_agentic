@@ -32,7 +32,7 @@ from app.services.circuit_breaker import default_circuit_breaker
 from app.services.context_manager import ContextManager
 from app.services.human_handoff import build_handoff_response, detect_handoff
 from app.services.session_store import ChatMessage
-from app.services.tool_call_tracker import ToolCallTracker
+from app.services.tool_call_tracker import ToolActivity, ToolCallTracker
 
 router = APIRouter()
 
@@ -45,6 +45,7 @@ FRIENDLY_UNEXPECTED_ERROR = (
 
 _STREAM_CHUNK_WORDS = 6
 _STREAM_CHUNK_DELAY_SECONDS = 0.03
+_STEP_DELAY_SECONDS = 0.4
 
 # Some models (e.g. gpt-oss, using OpenAI's "harmony" response format) emit
 # internal <|channel|>analysis<|message|>...<|end|> reasoning segments
@@ -73,6 +74,23 @@ class ChatRequest(BaseModel):
     session_id: str | None = None
 
 
+class Step:
+    """One entry in a turn's guardrail/tool-call activity, replayed to the
+    UI before the final answer (see `_sse_turn`). `kind` is "guardrail",
+    "tool", or "handoff"; `status` is "pass"/"blocked"/"denied"/"error"/
+    "modified"/"triggered" depending on kind."""
+
+    def __init__(self, kind: str, status: str, label: str, detail: str = "") -> None:
+        self.kind = kind
+        self.status = status
+        self.label = label
+        self.detail = detail
+
+
+def _tool_step(activity: ToolActivity) -> Step:
+    return Step("tool", activity.status, activity.tool_name, activity.summary)
+
+
 def _sse(event_type: str, **fields: object) -> str:
     return f"data: {json.dumps({'type': event_type, **fields})}\n\n"
 
@@ -89,6 +107,31 @@ async def _sse_stream(event_type: str, text: str, session_id: str, extra: dict[s
         yield _sse(event_type, content=chunk)
         await asyncio.sleep(_STREAM_CHUNK_DELAY_SECONDS)
     yield _sse("done", session_id=session_id, **(extra or {}))
+
+
+async def _sse_turn(
+    steps: list[Step],
+    final_event_type: str,
+    final_text: str,
+    session_id: str,
+    extra: dict[str, object] | None = None,
+) -> AsyncIterator[str]:
+    """Replay this turn's guardrail/tool steps as a short animated
+    sequence before streaming the final answer.
+
+    Not literally concurrent with the agent's run — crew.kickoff() has
+    already finished by the time this generator starts (it's fully
+    synchronous, see the module docstring), so these steps are known
+    upfront, not observed live. The per-step delay is the same documented
+    approximation `_sse_stream` already uses for the final text: there's
+    no token/event stream to tap into mid-run, so a staged replay is what
+    "watching the agent work" looks like for this POC.
+    """
+    for step in steps:
+        yield _sse("step", kind=step.kind, status=step.status, label=step.label, detail=step.detail)
+        await asyncio.sleep(_STEP_DELAY_SECONDS)
+    async for event in _sse_stream(final_event_type, final_text, session_id, extra):
+        yield event
 
 
 @router.post("/api/chat")
@@ -134,7 +177,15 @@ async def chat(request: Request, body: ChatRequest) -> StreamingResponse:
                 status="blocked",
             )
         )
-        return StreamingResponse(_sse_stream("blocked", refusal, session.session_id), media_type="text/event-stream")
+        blocked_step = Step(
+            "guardrail",
+            "blocked",
+            "Input guardrail",
+            guard_result.violation.value if guard_result.violation else "blocked",
+        )
+        return StreamingResponse(
+            _sse_turn([blocked_step], "blocked", refusal, session.session_id), media_type="text/event-stream"
+        )
 
     # 3. Human handoff pre-check — deterministic, runs before the coordinator
     #    so an explicit "speak to a human" never waits on an LLM call.
@@ -156,8 +207,13 @@ async def chat(request: Request, body: ChatRequest) -> StreamingResponse:
                 metadata={"reason": handoff_reason.value, "department": handoff.department},
             )
         )
+        handoff_steps = [
+            Step("guardrail", "pass", "Input guardrail", "no issues detected"),
+            Step("handoff", "triggered", "Human handoff", handoff_reason.value),
+        ]
         return StreamingResponse(
-            _sse_stream(
+            _sse_turn(
+                handoff_steps,
                 "handoff",
                 handoff.message,
                 session.session_id,
@@ -210,8 +266,11 @@ async def chat(request: Request, body: ChatRequest) -> StreamingResponse:
                 status="error",
             )
         )
+        error_steps = [Step("guardrail", "pass", "Input guardrail", "no issues detected")]
+        error_steps += [_tool_step(a) for a in tool_call_tracker.activity]
         return StreamingResponse(
-            _sse_stream("error", FRIENDLY_UNEXPECTED_ERROR, session.session_id), media_type="text/event-stream"
+            _sse_turn(error_steps, "error", FRIENDLY_UNEXPECTED_ERROR, session.session_id),
+            media_type="text/event-stream",
         )
 
     # 5. Cost tracking, from CrewAI's own usage metrics.
@@ -247,4 +306,17 @@ async def chat(request: Request, body: ChatRequest) -> StreamingResponse:
         )
     )
 
-    return StreamingResponse(_sse_stream("message", final_text, session.session_id), media_type="text/event-stream")
+    output_guardrail_step = (
+        Step("guardrail", "modified", "Output guardrail", ", ".join(v.value for v in output_result.violations))
+        if output_result.violations
+        else Step("guardrail", "pass", "Output guardrail", "no issues detected")
+    )
+    steps = (
+        [Step("guardrail", "pass", "Input guardrail", "no issues detected")]
+        + [_tool_step(a) for a in tool_call_tracker.activity]
+        + [output_guardrail_step]
+    )
+
+    return StreamingResponse(
+        _sse_turn(steps, "message", final_text, session.session_id), media_type="text/event-stream"
+    )

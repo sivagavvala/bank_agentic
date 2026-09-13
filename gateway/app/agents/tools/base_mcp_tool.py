@@ -103,10 +103,14 @@ class BaseMCPTool(BaseTool):
         except PermissionDeniedError as exc:
             message = self._permission_denied_message()
             self._audit("auth_check", "denied", str(kwargs), str(exc), "denied")
+            if self.tool_call_tracker is not None:
+                self.tool_call_tracker.record_activity(self.name, "denied", str(exc))
             return message
 
         if not self.circuit_breaker.allow_request(self.service_name):
             self._audit("tool_call", "circuit_open", str(kwargs), FALLBACK_MESSAGE, "blocked")
+            if self.tool_call_tracker is not None:
+                self.tool_call_tracker.record_activity(self.name, "blocked", "circuit breaker open")
             return FALLBACK_MESSAGE
 
         try:
@@ -114,15 +118,20 @@ class BaseMCPTool(BaseTool):
         except Exception as exc:
             self.circuit_breaker.record_failure(self.service_name)
             self._audit("tool_call", self.name, str(kwargs), str(exc), "error")
+            if self.tool_call_tracker is not None:
+                self.tool_call_tracker.record_activity(self.name, "error", str(exc))
             return FRIENDLY_ERROR
 
         self.circuit_breaker.record_success(self.service_name)
+        output = json.dumps(result, default=str)
         if self.tool_call_tracker is not None:
             # Only a successful call backs a claim with real data — a call
             # that errored or was denied gives the LLM nothing to cite, so
-            # it isn't recorded here (see output_guard's hallucination check).
+            # it isn't recorded in called_tools (see output_guard's
+            # hallucination check). record_activity is separate: it's for
+            # the UI's step replay and covers every outcome.
             self.tool_call_tracker.record(self.name)
-        output = json.dumps(result, default=str)
+            self.tool_call_tracker.record_activity(self.name, "success", output[:200])
         self._audit("tool_call", self.name, str(kwargs), output[:500], "success")
         return output
 

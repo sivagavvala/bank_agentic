@@ -68,6 +68,9 @@ def test_successful_call_returns_data_and_records_audit_and_tracker(
     assert tool_call_tracker.any_called is True
     assert "get_balance" in tool_call_tracker.called_tools
     assert any(e.status == "success" and e.action == "get_balance" for e in fake_audit_logger.events)
+    assert len(tool_call_tracker.activity) == 1
+    assert tool_call_tracker.activity[0].tool_name == "get_balance"
+    assert tool_call_tracker.activity[0].status == "success"
 
 
 def test_permission_denied_never_calls_http_and_is_audited(
@@ -96,6 +99,8 @@ def test_permission_denied_never_calls_http_and_is_audited(
     assert "Basic" in result
     assert tool_call_tracker.any_called is False
     assert any(e.status == "denied" for e in fake_audit_logger.events)
+    assert len(tool_call_tracker.activity) == 1
+    assert tool_call_tracker.activity[0].status == "denied"
 
 
 def test_standard_tier_still_denied_request_cheque_book(monkeypatch, standard_auth, circuit_breaker, fake_audit_logger):
@@ -136,7 +141,9 @@ def test_premium_tier_granted_request_cheque_book(monkeypatch, premium_auth, cir
     assert "SR-0099" in result
 
 
-def test_circuit_open_returns_fallback_without_calling_http(monkeypatch, premium_auth, fake_audit_logger):
+def test_circuit_open_returns_fallback_without_calling_http(
+    monkeypatch, premium_auth, fake_audit_logger, tool_call_tracker
+):
     cb = CircuitBreaker(failure_threshold=1)
     cb.record_failure("accounts")  # trips the breaker open
 
@@ -149,23 +156,25 @@ def test_circuit_open_returns_fallback_without_calling_http(monkeypatch, premium
 
     monkeypatch.setattr(GetBalanceTool, "_get", _fail_if_called)
 
-    tool = _make_balance_tool(premium_auth, cb, fake_audit_logger)
+    tool = _make_balance_tool(premium_auth, cb, fake_audit_logger, tool_call_tracker)
     result = tool.run()
 
     assert called is False
     assert result == FALLBACK_MESSAGE
     assert any(e.status == "blocked" for e in fake_audit_logger.events)
+    assert len(tool_call_tracker.activity) == 1
+    assert tool_call_tracker.activity[0].status == "blocked"
 
 
 def test_http_failure_records_circuit_breaker_failure_and_friendly_error(
-    monkeypatch, premium_auth, circuit_breaker, fake_audit_logger
+    monkeypatch, premium_auth, circuit_breaker, fake_audit_logger, tool_call_tracker
 ):
     def _raise(self, path, params=None):
         raise ConnectionError("simulated network failure")
 
     monkeypatch.setattr(GetBalanceTool, "_get", _raise)
 
-    tool = _make_balance_tool(premium_auth, circuit_breaker, fake_audit_logger)
+    tool = _make_balance_tool(premium_auth, circuit_breaker, fake_audit_logger, tool_call_tracker)
     result = tool.run()
 
     assert "trouble accessing" in result
@@ -173,6 +182,8 @@ def test_http_failure_records_circuit_breaker_failure_and_friendly_error(
     # but it must have been recorded (verified via the threshold test below).
     assert circuit_breaker.get_state("accounts").value == "closed"
     assert any(e.status == "error" for e in fake_audit_logger.events)
+    assert len(tool_call_tracker.activity) == 1
+    assert tool_call_tracker.activity[0].status == "error"
 
 
 def test_http_failure_eventually_trips_circuit_open(monkeypatch, premium_auth, fake_audit_logger):
